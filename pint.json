@@ -1,0 +1,12 @@
+{
+    "preset": "laravel",
+    "rules": {
+        "new_with_parentheses": {
+            "anonymous_class": false,
+            "named_class": true
+        }
+    },
+    "exclude": [
+        "resources/lang"
+    ]
+}

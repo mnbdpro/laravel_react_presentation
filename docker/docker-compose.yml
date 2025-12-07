@@ -1,0 +1,135 @@
+version: '3.8'
+
+services:
+  # MySQL Database Service
+  mysql:
+    image: mysql:8.0
+    container_name: lms_mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-default}
+      MYSQL_USER: ${DB_USERNAME:-default}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-secret}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root_secret}
+    ports:
+      - "${DB_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/my.cnf:/etc/mysql/conf.d/my.cnf
+    networks:
+      - lms_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache & Session Service
+  redis:
+    image: redis:7-alpine
+    container_name: lms_redis
+    restart: unless-stopped
+    command: redis-server --requirepass ${REDIS_PASSWORD:-secret_redis}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - lms_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Minio S3-Compatible Storage Service
+  minio:
+    image: minio/minio:latest
+    container_name: lms_minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-minioadmin}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - lms_network
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Create Minio Buckets (runs once)
+  minio-setup:
+    image: minio/mc:latest
+    container_name: lms_minio_setup
+    depends_on:
+      - minio
+    networks:
+      - lms_network
+    entrypoint: >
+      /bin/sh -c "
+      sleep 10;
+      /usr/bin/mc alias set myminio http://minio:9000 ${AWS_ACCESS_KEY_ID:-minioadmin} ${AWS_SECRET_ACCESS_KEY:-minioadmin};
+      /usr/bin/mc mb --ignore-existing myminio/${AWS_BUCKET:-local};
+      /usr/bin/mc mb --ignore-existing myminio/documents;
+      /usr/bin/mc mb --ignore-existing myminio/videos;
+      /usr/bin/mc mb --ignore-existing myminio/certificates;
+      /usr/bin/mc mb --ignore-existing myminio/exports;
+      /usr/bin/mc anonymous set download myminio/${AWS_BUCKET:-local};
+      exit 0;
+      "
+
+  # PHP Application Container (optional - for full containerization)
+  # Uncomment this if you want to run the Laravel app in Docker
+  # app:
+  #   build:
+  #     context: ..
+  #     dockerfile: mnbd/Dockerfile
+  #   container_name: lms_app
+  #   restart: unless-stopped
+  #   working_dir: /var/www/html
+  #   volumes:
+  #     - ..:/var/www/html
+  #     - ./php/php.ini:/usr/local/etc/php/conf.d/custom.ini
+  #   ports:
+  #     - "8000:8000"
+  #   depends_on:
+  #     - mysql
+  #     - redis
+  #     - minio
+  #   networks:
+  #     - lms_network
+  #   command: php artisan serve --host=0.0.0.0 --port=8000
+
+  # Node.js Container for Vite (optional - for full containerization)
+  # Uncomment this if you want to run Vite in Docker
+  # vite:
+  #   image: node:20-alpine
+  #   container_name: lms_vite
+  #   restart: unless-stopped
+  #   working_dir: /var/www/html
+  #   volumes:
+  #     - ..:/var/www/html
+  #   ports:
+  #     - "3000:3000"
+  #   networks:
+  #     - lms_network
+  #   command: npm run dev
+
+networks:
+  lms_network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
